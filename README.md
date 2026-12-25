@@ -10,21 +10,22 @@ DNS tunnels are the emergency option for networks where almost everything is
 blocked but DNS still resolves. They are slow compared to VLESS/Hysteria2/
 WireGuard — use those when they work, keep this for when they don't.
 
-## Download — current release 1.0.0
+## Download
 
-Ready-to-install bundles (panel + both tunnel cores + installer):
+Ready-to-install bundles (panel + both tunnel cores + installer) are on the
+[Releases page](https://github.com/SomeBytee/dnspanel/releases):
+`dnspanel-<version>-linux-amd64.tar.gz` and
+`dnspanel-<version>-linux-arm64.tar.gz`, plus a source zip and
+`SHA256SUMS.txt`. Verify the SHA-256 after downloading, then see
+"Install (copy-paste)" below.
 
-- **Linux amd64** (9.9 MB): https://muse.ai/files/1549372211599486/1153462230889131/jd4dnlx0yb08u5sj1bcgbuyo/dnspanel-1.0.0-linux-amd64.tar.gz
-  - SHA-256: `85e5dbbd041487ee0fa83a2814fb766dac19cb7119e224694c78ff07174b7234`
-- **Linux arm64** (8.9 MB): https://muse.ai/files/1549372211599486/1736165244600304/p5rtgul4u8s1kqqafkr80em8/dnspanel-1.0.0-linux-arm64.tar.gz
-  - SHA-256: `a7ef877cbf164a70cc62574d614dad17d905b65b8578808f6df8d4b7e70d3f6f`
-- **Source zip**: https://muse.ai/files/1549372211599486/2323085041591983/iyio8na6esgtcez8s6o6x64a/dnspanel-1.0.0-source.zip
-  - SHA-256: `125497602c33844d0a268fa00298845033753576483e1c52ad15eb472896e987`
+Release 1.0.0 checksums:
 
-> Note: these are temporary direct-download links (they expire
-> 2026-12-27 21:20 Tehran time) until the bundles are attached to a GitHub
-> Release. Anyone with a link can download. Verify the SHA-256 after
-> downloading. See "Install (copy-paste)" below for the next steps.
+```
+85e5dbbd041487ee0fa83a2814fb766dac19cb7119e224694c78ff07174b7234  dnspanel-1.0.0-linux-amd64.tar.gz
+a7ef877cbf164a70cc62574d614dad17d905b65b8578808f6df8d4b7e70d3f6f  dnspanel-1.0.0-linux-arm64.tar.gz
+125497602c33844d0a268fa00298845033753576483e1c52ad15eb472896e987  dnspanel-1.0.0-source.zip
+```
 
 ## How it works
 
