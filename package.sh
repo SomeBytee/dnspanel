@@ -1,21 +1,42 @@
 #!/usr/bin/env bash
 # Build release bundles: dist/dnspanel-<version>-linux-amd64.tar.gz (+arm64)
 # and dist/dnspanel-<version>-source.zip
+#
+# Environment overrides (used by .github/workflows/release.yml):
+#   VERSION         bundle version, default 1.0.0 (a leading "v" is stripped)
+#   GO              go binary, default: local toolchain if present, else "go"
+#   DNSTT_SRC       DNSTT source checkout; when set, dnstt-server/client are
+#                   built from it for every arch (CI path)
+#   SLIPSTREAM_DIR  directory holding slipstream-{server,client}-linux-<arch>
+#                   for every arch (CI path)
+#   ARCHES          space-separated arch list, default "amd64 arm64"
+# Without the overrides it uses the maintainer's local workspace layout.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-GO="${GO:-$HOME/workspace/nekoray-mod/toolchain/go/bin/go}"
-VERSION="1.0.0"
+if [ -z "${GO:-}" ]; then
+  if [ -x "$HOME/workspace/nekoray-mod/toolchain/go/bin/go" ]; then
+    GO="$HOME/workspace/nekoray-mod/toolchain/go/bin/go"
+  else
+    GO="go"
+  fi
+fi
+VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION#v}"
+ARCHES="${ARCHES:-amd64 arm64}"
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
-CORES_AMD64="$HOME/workspace/nekoray-mod/build-cores"
+CORES_AMD64="${CORES_AMD64:-$HOME/workspace/nekoray-mod/build-cores}"
 SLIP_ARM64="${SLIP_ARM64_DIR:-/tmp/sliparm}"
 
 build_panel() { # arch outfile
   (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH="$1" "$GO" build -trimpath -ldflags="-s -w" -o "$2" ./cmd/dnspanel)
 }
-build_dnstt() { # arch name outfile  (from official source in Nekoray workspace)
-  local src="$HOME/workspace/nekoray-mod/build-cores-src/dnstt"
-  [ -d "$src" ] || src="$HOME/workspace/nekoray-mod/research-dns/src/dnstt"
+build_dnstt() { # arch name outfile
+  local src="${DNSTT_SRC:-}"
+  if [ -z "$src" ]; then
+    src="$HOME/workspace/nekoray-mod/build-cores-src/dnstt"
+    [ -d "$src" ] || src="$HOME/workspace/nekoray-mod/research-dns/src/dnstt"
+  fi
   (cd "$src" && CGO_ENABLED=0 GOOS=linux GOARCH="$1" "$GO" build -trimpath -ldflags="-s -w" -o "$3" "./$2")
 }
 
@@ -24,14 +45,23 @@ stage() { # arch
   local dir="$DIST/stage-$arch"
   rm -rf "$dir"; mkdir -p "$dir/bin"
   build_panel "$arch" "$dir/dnspanel"
-  if [ "$arch" = amd64 ]; then
+  if [ -n "${DNSTT_SRC:-}" ]; then
+    build_dnstt "$arch" dnstt-server "$dir/bin/dnstt-server"
+    build_dnstt "$arch" dnstt-client "$dir/bin/dnstt-client"
+  elif [ "$arch" = amd64 ]; then
     cp "$CORES_AMD64/dnstt-server-linux" "$dir/bin/dnstt-server"
     cp "$CORES_AMD64/dnstt-client-linux" "$dir/bin/dnstt-client"
+  else
+    build_dnstt "$arch" dnstt-server "$dir/bin/dnstt-server"
+    build_dnstt "$arch" dnstt-client "$dir/bin/dnstt-client"
+  fi
+  if [ -n "${SLIPSTREAM_DIR:-}" ]; then
+    cp "$SLIPSTREAM_DIR/slipstream-server-linux-$arch" "$dir/bin/slipstream-server"
+    cp "$SLIPSTREAM_DIR/slipstream-client-linux-$arch" "$dir/bin/slipstream-client"
+  elif [ "$arch" = amd64 ]; then
     cp "$CORES_AMD64/slipstream/slipstream-server-linux-amd64" "$dir/bin/slipstream-server"
     cp "$CORES_AMD64/slipstream/slipstream-client-linux-amd64" "$dir/bin/slipstream-client"
   else
-    build_dnstt arm64 dnstt-server "$dir/bin/dnstt-server"
-    build_dnstt arm64 dnstt-client "$dir/bin/dnstt-client"
     cp "$SLIP_ARM64/slipstream-server-linux-arm64" "$dir/bin/slipstream-server"
     cp "$SLIP_ARM64/slipstream-client-linux-arm64" "$dir/bin/slipstream-client"
   fi
@@ -43,13 +73,14 @@ stage() { # arch
   echo "built $DIST/dnspanel-$VERSION-linux-$arch.tar.gz"
 }
 
-stage amd64
-stage arm64
+for arch in $ARCHES; do
+  stage "$arch"
+done
 
 # source zip (no bundled cores; provenance explains where they come from)
 rm -f "$DIST/dnspanel-$VERSION-source.zip"
 (cd "$ROOT" && zip -qr "$DIST/dnspanel-$VERSION-source.zip" \
   go.mod cmd tests install.sh package.sh README.md RESEARCH.md PROVENANCE.md)
 echo "built $DIST/dnspanel-$VERSION-source.zip"
-(cd "$DIST" && sha256sum dnspanel-$VERSION-linux-amd64.tar.gz dnspanel-$VERSION-linux-arm64.tar.gz dnspanel-$VERSION-source.zip | tee SHA256SUMS.txt)
+(cd "$DIST" && sha256sum dnspanel-$VERSION-linux-*.tar.gz dnspanel-$VERSION-source.zip | tee SHA256SUMS.txt)
 ls -lh "$DIST"/*.tar.gz "$DIST"/*.zip

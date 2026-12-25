@@ -254,3 +254,21 @@ the demux is unit-tested with fake backends, and the same DNSTT core is the
 one already shipped/tested in the Nekoray mod. Not tested by us: your real
 VPS, real DNS delegation/propagation, public-resolver path from your
 network, arm64 hardware. The Test page checks exactly those on your server.
+
+## Releases (GitHub Actions)
+
+Pushing a version tag builds the linux amd64 + arm64 bundles and publishes
+them as a GitHub Release with `SHA256SUMS.txt`:
+
+```bash
+git tag v1.0.1
+git push origin v1.0.1
+```
+
+The workflow (`.github/workflows/release.yml`) runs `go vet` + `go test`,
+builds DNSTT from the pinned official source, downloads the pinned
+Slipstream cores with SHA-256 verification (see `PROVENANCE.md`), packages
+with `package.sh`, and uploads the tarballs + source zip. A manual run from
+the Actions tab builds the same bundles as workflow artifacts without
+creating a release. To build locally instead: `bash package.sh` (see the
+environment overrides documented at the top of that script).
