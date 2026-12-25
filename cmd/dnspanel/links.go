@@ -143,6 +143,26 @@ func buildOutputs(cfg *Config, p Paths) *Outputs {
 	out.Groups = append(out.Groups, LinkGroup{"dnst:// spec (dns=/socks params are non-standard additions; spec parsers ignore unknown params)", ds})
 	all = append(all, ds...)
 
+	// --- SSH profiles ---
+	var sshRaw []string
+	if cfg.SSHEnabled {
+		for _, a := range cfg.SSHAccounts {
+			if !a.Enabled {
+				continue
+			}
+			g, rawLines, nekLink := sshAccountOutputs(cfg, p, a, remark)
+			out.Groups = append(out.Groups, g)
+			sshRaw = append(sshRaw, rawLines...)
+			// Nekoray SSH link also goes into the Nekoray group + subscription
+			out.Groups[0].Links = append(out.Groups[0].Links, nekLink)
+			all = append(all, nekLink)
+		}
+		out.Groups = append(out.Groups, sshChainOutputs(cfg, p))
+		if cfg.TunnelBackend == "ssh" {
+			out.Warnings = append(out.Warnings, "Tunnel backend is SSH: DNSTT/Slipstream local ports speak SSH, not SOCKS5. Use the chain instructions in the SSH advanced group, or switch Tunnel backend back to socks in Setup.")
+		}
+	}
+
 	// --- Raw official client commands ---
 	raw := []string{
 		"# DNSTT official client — local port 7000 then speaks SOCKS5 (server forwards to SOCKS5):",
@@ -176,7 +196,7 @@ func buildOutputs(cfg *Config, p Paths) *Outputs {
 	if cfg.SocksAuth {
 		raw = append(raw, fmt.Sprintf("# SOCKS5 auth for the local port: username=%s password=%s", cfg.SocksUser, cfg.SocksPass))
 	}
-	out.RawCommands = raw
+	out.RawCommands = append(raw, sshRaw...)
 
 	// --- JSON + subscription ---
 	fp, _ := certFingerprint(p.slipCert())
@@ -186,7 +206,8 @@ func buildOutputs(cfg *Config, p Paths) *Outputs {
 		"slipstream": map[string]any{"domain": cfg.SlipDomain, "resolvers": cfg.Resolvers,
 			"congestionControl": cfg.Congestion, "keepAliveMs": cfg.KeepAliveMs, "certSha256": fp},
 		"socks":    map[string]any{"auth": cfg.SocksAuth, "username": cfg.SocksUser, "password": cfg.SocksPass},
-		"serverIp": cfg.PublicIP, "remark": remark,
+		"serverIp": cfg.PublicIP, "remark": remark, "ssh": sshJSON(cfg, p),
+		"tunnelBackend": cfg.TunnelBackend,
 	}
 	jb, _ := json.MarshalIndent(j, "", "  ")
 	out.JSON = string(jb)
@@ -209,6 +230,13 @@ func (o *Outputs) format(name string) string {
 	case "dnst":
 		for _, l := range o.Groups[2].Links {
 			b.WriteString(l + "\n")
+		}
+	case "ssh":
+		for _, g := range o.Groups[3:] {
+			b.WriteString("\n== " + g.Title + " ==\n")
+			for _, l := range g.Links {
+				b.WriteString(l + "\n")
+			}
 		}
 	case "raw":
 		b.WriteString(strings.Join(o.RawCommands, "\n") + "\n")

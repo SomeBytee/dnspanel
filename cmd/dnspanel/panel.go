@@ -40,6 +40,9 @@ func (pn *Panel) start() error {
 	mux.HandleFunc("/api/password", pn.requireAuth(pn.handlePassword))
 	mux.HandleFunc("/api/regen", pn.requireAuth(pn.handleRegen))
 	mux.HandleFunc("/api/subscription", pn.requireAuth(pn.handleSubscription))
+	mux.HandleFunc("/api/ssh", pn.requireAuth(pn.handleSSH))
+	mux.HandleFunc("/api/ssh/key", pn.requireAuth(pn.handleSSHKeyDownload))
+	mux.HandleFunc("/api/update", pn.requireAuth(pn.handleUpdate))
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	ln, err := net.Listen("tcp", pn.cfg.PanelListen)
 	if err != nil {
@@ -178,6 +181,10 @@ func (pn *Panel) handleStatus(w http.ResponseWriter, r *http.Request) {
 	st["slipDomain"] = pn.cfg.SlipDomain
 	fp, _ := certFingerprint(pn.paths.panelCert())
 	st["panelCertSha256"] = fp
+	st["sshListen"] = pn.cfg.SSHListen
+	st["sshHostKeyFingerprint"] = sshHostFingerprint(pn.paths)
+	st["update"] = checkForUpdate(pn.cfg, pn.paths, false)
+	st["updateStatus"] = readUpdateStatus(pn.paths)
 	writeJSON(w, 200, st)
 }
 
@@ -185,6 +192,7 @@ func (pn *Panel) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		c := *pn.cfg
 		c.PanelPassHash = "" // never expose hash
+		c.SSHAccounts = nil  // managed via /api/ssh, secrets never in generic config
 		writeJSON(w, 200, c)
 		return
 	}
@@ -194,6 +202,7 @@ func (pn *Panel) handleConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.PanelPassHash = pn.cfg.PanelPassHash
+	c.SSHAccounts = pn.cfg.SSHAccounts // accounts managed via /api/ssh only
 	if err := c.validate(); err != nil {
 		writeJSON(w, 400, map[string]string{"error": err.Error()})
 		return
@@ -324,6 +333,12 @@ func (pn *Panel) handleRegen(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		go pn.sup.applyConfig()
+	case "ssh-host-key":
+		if err := regenSSHHostKey(pn.paths); err != nil {
+			writeJSON(w, 500, map[string]string{"error": err.Error()})
+			return
+		}
+		go pn.sup.restartService("ssh")
 	default:
 		writeJSON(w, 400, map[string]string{"error": "unknown regen target"})
 		return

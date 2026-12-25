@@ -3,7 +3,7 @@
 # and dist/dnspanel-<version>-source.zip
 #
 # Environment overrides (used by .github/workflows/release.yml):
-#   VERSION         bundle version, default 1.0.0 (a leading "v" is stripped)
+#   VERSION         bundle version, default from version.txt (a leading "v" is stripped)
 #   GO              go binary, default: local toolchain if present, else "go"
 #   DNSTT_SRC       DNSTT source checkout; when set, dnstt-server/client are
 #                   built from it for every arch (CI path)
@@ -20,7 +20,7 @@ if [ -z "${GO:-}" ]; then
     GO="go"
   fi
 fi
-VERSION="${VERSION:-1.0.0}"
+VERSION="${VERSION:-$(cat "$ROOT/version.txt" 2>/dev/null || echo 1.1.0)}"
 VERSION="${VERSION#v}"
 ARCHES="${ARCHES:-amd64 arm64}"
 DIST="$ROOT/dist"
@@ -65,7 +65,7 @@ stage() { # arch
     cp "$SLIP_ARM64/slipstream-server-linux-arm64" "$dir/bin/slipstream-server"
     cp "$SLIP_ARM64/slipstream-client-linux-arm64" "$dir/bin/slipstream-client"
   fi
-  cp "$ROOT/install.sh" "$ROOT/README.md" "$ROOT/RESEARCH.md" "$ROOT/PROVENANCE.md" "$dir/"
+  cp "$ROOT/install.sh" "$ROOT/README.md" "$ROOT/RESEARCH.md" "$ROOT/PROVENANCE.md" "$ROOT/version.txt" "$dir/"
   chmod +x "$dir/install.sh" "$dir/dnspanel" "$dir/bin/"*
   (cd "$dir" && sha256sum dnspanel bin/* install.sh > SHA256SUMS.txt)
   tar -czf "$DIST/dnspanel-$VERSION-linux-$arch.tar.gz" -C "$DIST" "stage-$arch" \
@@ -80,7 +80,7 @@ done
 # source zip (no bundled cores; provenance explains where they come from)
 rm -f "$DIST/dnspanel-$VERSION-source.zip"
 (cd "$ROOT" && zip -qr "$DIST/dnspanel-$VERSION-source.zip" \
-  go.mod cmd tests install.sh package.sh README.md RESEARCH.md PROVENANCE.md)
+  go.mod go.sum vendor version.txt cmd tests get.sh install.sh package.sh README.md RESEARCH.md PROVENANCE.md)
 echo "built $DIST/dnspanel-$VERSION-source.zip"
 (cd "$DIST" && sha256sum dnspanel-$VERSION-linux-*.tar.gz dnspanel-$VERSION-source.zip | tee SHA256SUMS.txt)
 ls -lh "$DIST"/*.tar.gz "$DIST"/*.zip

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# dnspanel installer — DNSTT + Slipstream panel for a Linux VPS (systemd).
+# dnspanel installer — DNSTT + Slipstream + SSH panel for a Linux VPS (systemd).
+# Coexistence: never stops/kills/reconfigures other programs (v2ray panels,
+# xray, nginx, system sshd, systemd-resolved). Only its own unit/user/dirs,
+# additive ufw rules (only if ufw already active), and auto-picked free
+# ports for panel/SSH if the defaults are taken.
 # Usage:
 #   sudo ./install.sh [base-domain] [public-ip]
 #   sudo ./install.sh example.com 203.0.113.7
@@ -33,6 +37,8 @@ if ! command -v systemctl >/dev/null 2>&1; then
 fi
 
 echo "==> Installing dnspanel to /opt/dnspanel"
+# Upgrade safety: stop ONLY dnspanel's own service before replacing binaries.
+systemctl stop dnspanel 2>/dev/null || true
 id -u dnspanel >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin dnspanel
 mkdir -p /opt/dnspanel/bin /etc/dnspanel /var/lib/dnspanel /var/log/dnspanel
 install -m 0755 "$SRC/dnspanel" /opt/dnspanel/dnspanel
@@ -60,28 +66,39 @@ else
 fi
 chown -R dnspanel:dnspanel /etc/dnspanel /var/lib/dnspanel /var/log/dnspanel
 
-echo "==> Installing systemd service"
-systemctl stop dnspanel 2>/dev/null || true
+echo "==> Installing systemd service (+ self-update helper units)"
 /opt/dnspanel/dnspanel install
 systemctl restart dnspanel
 sleep 2
 systemctl --no-pager --lines=5 status dnspanel || true
 
-# Firewall: only touch ufw if it is already active.
+# Firewall: only touch ufw if it is already active, additive rules only,
+# for dnspanel's actual configured public ports (panel/SSH may auto-pick).
+PORTS="$(/opt/dnspanel/dnspanel ports 2>/dev/null || printf '53/udp\n18443/tcp\n2222/tcp\n')"
 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
-  echo "==> ufw is active: opening 53/udp and 18443/tcp"
-  ufw allow 53/udp >/dev/null
-  ufw allow 18443/tcp >/dev/null
-  ufw status | grep -E "53/udp|18443" || true
+  echo "==> ufw is active: opening dnspanel ports (additive, nothing else touched):"
+  for prt in $PORTS; do
+    ufw allow "$prt" comment dnspanel >/dev/null && echo "    ufw allow $prt"
+  done
 else
-  echo "NOTE: make sure your VPS firewall/security group allows inbound UDP 53"
-  echo "      and TCP 18443 (panel). If ufw is active later: ufw allow 53/udp; ufw allow 18443/tcp"
+  echo "NOTE: make sure your VPS firewall/security group allows inbound:"
+  for prt in $PORTS; do echo "      $prt"; done
+fi
+
+# Health check (honest success reporting)
+HEALTHY=0
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  if /opt/dnspanel/dnspanel status >/dev/null 2>&1; then HEALTHY=1; break; fi
+  sleep 1
+done
+if [ "$HEALTHY" != 1 ]; then
+  echo "WARNING: dnspanel service did not answer yet. Check: systemctl status dnspanel; dnspanel logs; dnspanel test" >&2
 fi
 
 echo
 echo "============================================================"
-echo "dnspanel is installed and running."
-grep -E "PANEL PASSWORD|Panel:|Panel cert" "$INIT_OUT" || true
+if [ "$HEALTHY" = 1 ]; then echo "dnspanel is installed and running."; else echo "dnspanel installed (see warning above)."; fi
+grep -E "PANEL PASSWORD|Panel:|Panel cert|SSH|coexistence" "$INIT_OUT" || true
 echo
 echo "Next steps:"
 echo " 1. Open the panel URL above and log in (self-signed HTTPS warning is expected)."
@@ -89,6 +106,7 @@ echo " 2. If you did not pass a domain: fill Setup (separate cheap domain + publ
 echo " 3. Create the DNS records shown in the panel (DNS Records page) / printed above."
 echo "    Cloudflare: A records must be DNS only (grey cloud), never proxied."
 echo " 4. Run the panel Test page (or: dnspanel test --public)."
-echo " 5. Copy your links from the Output page (or: dnspanel output)."
+echo " 5. Copy your links from the Output page (or: dnspanel output). SSH configs: SSH page / dnspanel ssh output."
+echo " 6. Updates: panel banner one-click, or: sudo dnspanel update"
 echo "============================================================"
 rm -f "$INIT_OUT"

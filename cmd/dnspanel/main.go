@@ -106,6 +106,18 @@ func main() {
 		cmdPasswd(args)
 	case "config":
 		cmdConfig(args)
+	case "ssh":
+		cmdSSH(args)
+	case "update":
+		cmdUpdate(args)
+	case "ports":
+		p := defaultPaths()
+		fs := flag.NewFlagSet("ports", flag.ExitOnError)
+		addPathFlags(fs, &p)
+		fs.Parse(args)
+		for _, fp := range firewallPorts(mustLoad(p)) {
+			fmt.Println(fp)
+		}
 	case "version", "--version", "-v":
 		fmt.Println("dnspanel", version)
 	case "help", "--help", "-h":
@@ -126,7 +138,7 @@ Usage: dnspanel <command> [flags]
   serve         run supervisor + demux + SOCKS + WebUI in foreground
   install       install systemd unit (run via install.sh normally)
   uninstall     remove systemd unit [--purge also deletes config/data]
-  start|stop|restart [dnstt|slipstream|demux|socks]
+  start|stop|restart [dnstt|slipstream|demux|socks|ssh]
                 whole service via systemd, or one tunnel service via panel API
   status        service status [--json]
   output        copy-paste client links [--format all|nekoray|slipstreamplus|dnst|raw|json|sub|sub64]
@@ -135,6 +147,10 @@ Usage: dnspanel <command> [flags]
   logs          show logs [service] [-n 100]
   passwd        change panel password
   config        show | path | set <key> <value>
+  ssh           list | add-simple [user] | add-advanced [user] | remove <user> |
+                enable|disable <user> | regen <user> | output | hostkey
+  update        check GitHub for a new release and install it [--check] [--force]
+  ports         public ports to open in firewall (53/udp style, one per line)
   version
 
 Common flags: --config --data-dir --bin-dir --log-dir
@@ -156,6 +172,22 @@ func cmdInit(args []string) {
 		fmt.Println("Config already exists at", p.Config, "— keeping it (use --force to regenerate).")
 		cfg := mustLoad(p)
 		ensureKeys(p, cfg)
+		// v1.1.0 upgrade migration: SSH accounts + coexistence port picks.
+		// Existing config/keys/credentials are preserved.
+		created, _ := ensureSSHAccounts(cfg)
+		notes, changed := resolvePortConflicts(cfg)
+		for _, n := range notes {
+			fmt.Println("coexistence:", n)
+		}
+		if created || changed {
+			if err := saveConfig(p.Config, cfg); err != nil {
+				fatal("save migrated config: %v", err)
+			}
+		}
+		if created {
+			fmt.Println("\nSSH tunnel enabled with new accounts (also in panel SSH page / `dnspanel ssh output`):")
+			printSSHAccounts(cfg, p)
+		}
 		printNextSteps(cfg, p, "")
 		return
 	}
@@ -205,7 +237,19 @@ func cmdInit(args []string) {
 	if err := ensureKeys(p, cfg); err != nil {
 		fatal("generate keys: %v", err)
 	}
+	created, _ := ensureSSHAccounts(cfg)
+	notes, changed := resolvePortConflicts(cfg)
+	for _, n := range notes {
+		fmt.Println("coexistence:", n)
+	}
+	if created || changed {
+		saveConfig(p.Config, cfg)
+	}
 	fmt.Println("Config written to", p.Config)
+	if created {
+		fmt.Println("\nSSH tunnel enabled (simple + advanced accounts; details in panel SSH page):")
+		printSSHAccounts(cfg, p)
+	}
 	if generated {
 		fmt.Println("\n==================================================")
 		fmt.Println("PANEL PASSWORD (shown once, save it now):", pw)
@@ -248,6 +292,18 @@ func cmdServe(args []string) {
 	if err := ensureKeys(p, cfg); err != nil {
 		fatal("keys: %v", err)
 	}
+	if created, _ := ensureSSHAccounts(cfg); created {
+		saveConfig(p.Config, cfg)
+		fmt.Println("SSH accounts generated (panel SSH page / dnspanel ssh output)")
+	}
+	if notes, changed := resolvePortConflicts(cfg); len(notes) > 0 {
+		for _, n := range notes {
+			fmt.Println("coexistence:", n)
+		}
+		if changed {
+			saveConfig(p.Config, cfg)
+		}
+	}
 	sup := newSupervisor(cfg, p)
 	panel := newPanel(sup, cfg, p)
 	sup.panel = panel
@@ -255,7 +311,8 @@ func cmdServe(args []string) {
 	if err := panel.start(); err != nil {
 		fatal("%v", err)
 	}
-	fmt.Println("dnspanel", version, "running. Panel:", cfg.PanelListen, "DNS demux:", cfg.DNSListen)
+	fmt.Println("dnspanel", version, "running. Panel:", cfg.PanelListen, "DNS demux:", cfg.DNSListen, "SSH:", cfg.SSHListen)
+	go autoUpdateLoop(cfg, p, sup.logf("panel"))
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	<-sig
@@ -269,7 +326,6 @@ func apiCall(p Paths, cfg *Config, method, path string, body any) (map[string]an
 	if err != nil {
 		return nil, fmt.Errorf("panel not reachable (no internal token): %v", err)
 	}
-	_, port, _ := splitHostPort(cfg.PanelListen)
 	scheme := "http"
 	if cfg.PanelTLS {
 		scheme = "https"
@@ -279,7 +335,7 @@ func apiCall(p Paths, cfg *Config, method, path string, body any) (map[string]an
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, fmt.Sprintf("%s://127.0.0.1:%s%s", scheme, port, path), rd)
+	req, _ := http.NewRequest(method, fmt.Sprintf("%s://%s%s", scheme, dialAddrFor(cfg.PanelListen), path), rd)
 	req.Header.Set("X-Internal-Token", strings.TrimSpace(string(tok)))
 	req.Header.Set("Content-Type", "application/json")
 	client := &http.Client{Timeout: 180 * time.Second, Transport: &http.Transport{
@@ -581,6 +637,37 @@ ProtectHome=true
 PrivateTmp=true
 ReadWritePaths=/etc/dnspanel /var/lib/dnspanel /var/log/dnspanel
 LimitNOFILE=65535
+# Coexistence: never starve other services (v2ray panel etc.) on the box
+MemoryHigh=384M
+MemoryMax=512M
+CPUQuota=200%
+TasksMax=1024
+Nice=5
+
+[Install]
+WantedBy=multi-user.target
+`
+
+const updateServiceUnit = `[Unit]
+Description=dnspanel self-update (root helper, triggered by panel request file)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/dnspanel/dnspanel update --root-helper --config /etc/dnspanel/config.json --data-dir /var/lib/dnspanel --bin-dir /opt/dnspanel/bin --log-dir /var/log/dnspanel
+Nice=5
+MemoryMax=512M
+CPUQuota=200%
+`
+
+const updatePathUnit = `[Unit]
+Description=Watch for dnspanel panel update requests
+
+[Path]
+PathChanged=/var/lib/dnspanel/update-request.json
+Unit=dnspanel-update.service
 
 [Install]
 WantedBy=multi-user.target
@@ -591,11 +678,17 @@ func cmdInstall(args []string) {
 	if os.Geteuid() != 0 {
 		fatal("install must run as root (sudo)")
 	}
-	if err := os.WriteFile(unitPath, []byte(systemdUnit), 0o644); err != nil {
-		fatal("write unit: %v", err)
+	for path, content := range map[string]string{
+		unitPath: systemdUnit,
+		"/etc/systemd/system/dnspanel-update.service": updateServiceUnit,
+		"/etc/systemd/system/dnspanel-update.path":    updatePathUnit,
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			fatal("write unit %s: %v", path, err)
+		}
+		fmt.Println("Wrote", path)
 	}
-	fmt.Println("Wrote", unitPath)
-	for _, c := range [][]string{{"systemctl", "daemon-reload"}, {"systemctl", "enable", "dnspanel"}} {
+	for _, c := range [][]string{{"systemctl", "daemon-reload"}, {"systemctl", "enable", "dnspanel"}, {"systemctl", "enable", "--now", "dnspanel-update.path"}} {
 		cmd := exec.Command(c[0], c[1:]...)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
@@ -617,7 +710,10 @@ func cmdUninstall(args []string) {
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		cmd.Run()
 	}
+	exec.Command("systemctl", "disable", "--now", "dnspanel-update.path").Run()
 	os.Remove("/etc/systemd/system/dnspanel.service")
+	os.Remove("/etc/systemd/system/dnspanel-update.service")
+	os.Remove("/etc/systemd/system/dnspanel-update.path")
 	exec.Command("systemctl", "daemon-reload").Run()
 	os.Remove("/usr/local/bin/dnspanel")
 	fmt.Println("Service removed. Program files remain in /opt/dnspanel (delete manually if wanted).")

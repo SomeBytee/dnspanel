@@ -1,10 +1,14 @@
-# dnspanel — DNSTT + Slipstream server panel
+# dnspanel — DNSTT + Slipstream + SSH server panel
 
 One program for your VPS that runs **both** DNS tunnels together on the same
-IP and the same UDP port 53, with a WebUI and a CLI. It gives you ready
-copy-paste links for Nekoray (mod), Slipstreamplus-style apps, `dnst://`
-apps, and the official clients — plus a built-in test that proves whether
-each tunnel actually works.
+IP and the same UDP port 53, plus a built-in forwarding-only **SSH tunnel
+server**, with a WebUI and a CLI. It gives you ready copy-paste links for
+Nekoray (mod), Slipstreamplus-style apps, `dnst://` apps, SSH clients
+(OpenSSH/Bitvise/PuTTY) and the official clients — plus a built-in test
+that proves whether each tunnel actually works. It is built to run
+**alongside a v2ray panel** (3x-ui/xray) and anything else on the same VPS
+without conflicting (see "Coexistence"), and it can **update itself** from
+GitHub Releases with one click in the panel (see "Updating").
 
 DNS tunnels are the emergency option for networks where almost everything is
 blocked but DNS still resolves. They are slow compared to VLESS/Hysteria2/
@@ -74,12 +78,31 @@ Key points:
   domain — tunnel subdomains get delegated to your server and generate lots
   of DNS traffic. Any registrar + DNS provider works (Cloudflare DNS is fine).
 - Inbound **UDP 53** reachable from the internet (VPS firewall + provider
-  security group), and TCP 18443 for the panel (changeable).
+  security group), TCP 18443 for the panel and TCP 2222 for SSH (both
+  changeable, auto-picked free if taken — see "Coexistence").
 - Nothing else: cores are bundled, no Dante/Python/Node needed.
 
 ## Install (copy-paste)
 
-Download the bundle for your arch, then:
+**One-go installer** — downloads the latest release, verifies SHA-256,
+installs everything (coexistence-safe next to a v2ray panel). Replace
+`example.com` with your separate tunnel domain and `203.0.113.7` with your
+VPS public IP:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/SomeBytee/dnspanel/main/get.sh | sudo bash -s -- example.com 203.0.113.7
+```
+
+No args also works — it prompts for the domain and auto-detects the IP:
+`curl -fsSL https://raw.githubusercontent.com/SomeBytee/dnspanel/main/get.sh | sudo bash`.
+Pin a version with `--version v1.1.0`, non-interactive with `--yes`
+(env `DNSPANEL_DOMAIN`/`DNSPANEL_IP`). **Upgrade = same one-liner again**
+(config/keys/accounts preserved). Cautious variant: download first, inspect,
+then run — `curl -fsSLO https://raw.githubusercontent.com/SomeBytee/dnspanel/main/get.sh && less get.sh && sudo bash get.sh example.com 203.0.113.7`.
+`get.sh` is also a release asset:
+`https://github.com/SomeBytee/dnspanel/releases/latest/download/get.sh`.
+
+Manual method: download the bundle for your arch, then:
 
 ```bash
 tar xzf dnspanel-1.0.0-linux-amd64.tar.gz
@@ -103,8 +126,12 @@ Then:
 4. Panel → **Output / Links** → copy the Nekoray links into Nekoray
    (Server → Add profile from clipboard), or `dnspanel output` over SSH.
 
-Updating: extract the new bundle and re-run `sudo ./install.sh` — config,
-keys, credentials and password are preserved.
+Updating: from 1.1.0 onward, one click in the panel or `sudo dnspanel
+update` (see "Updating"). Upgrading a 1.0.0 install to 1.1.0: re-run the
+one-go installer above once (or extract the new bundle and re-run
+`sudo ./install.sh`) — config, keys, credentials and password are
+preserved, SSH accounts are generated and printed, and the self-update
+helper is installed.
 
 Uninstall: `sudo dnspanel uninstall` (keeps config/keys) or
 `sudo dnspanel uninstall --purge` (deletes everything).
@@ -131,7 +158,7 @@ DNS Records page and `dnspanel dns-records` show yours exactly):
 ## WebUI tour
 
 - **Dashboard** — service states (dnstt / slipstream / demux / socks /
-  panel), uptime, restarts, last error, demux query counters, SOCKS
+  ssh / panel), update banner when a new release exists, uptime, restarts, last error, demux query counters, SOCKS
   counters, start/stop/restart buttons, panel cert fingerprint.
 - **Setup** — base domain (derives `t.`/`s.`/`tns.`/`sns.`), explicit
   domains if you want different names, public IP, resolvers (UDP list, DoH
@@ -139,6 +166,10 @@ DNS Records page and `dnspanel dns-records` show yours exactly):
   auth + credentials, ports, panel bind/TLS. Save restarts tunnel services.
   Also: regenerate DNSTT keypair / Slipstream cert / SOCKS credentials
   (old links stop working), change panel password.
+- **SSH** — accounts (simple password / advanced key), add/remove/enable/
+  disable/regenerate, expiry + session limits, private-key download, host
+  key fingerprint + known_hosts line, all SSH client configs with copy
+  buttons.
 - **DNS Records** — exact table with copy buttons.
 - **Output / Links** — every format below with copy buttons + subscription
   download.
@@ -173,7 +204,14 @@ and the Output page produce:
 - **Raw official client commands** — `dnstt-client -udp …` /
   `slipstream-client --domain … --resolver …`; the local port then speaks
   SOCKS5 with the shown credentials.
-- **JSON** config block, **subscription** text (all links) and its base64.
+- **SSH** — per account (also `--format ssh`): Nekoray `ssh://` links
+  (simple: password + host-key pin; advanced: embedded private key, plus a
+  key-file variant), OpenSSH `ssh -D 1080` commands, `~/.ssh/config`
+  blocks (advanced with keepalive/multiplexing), Bitvise + PuTTY settings,
+  host-key fingerprint + known_hosts line, and chain/443 guidance.
+  Subscription includes the Nekoray SSH links.
+- **JSON** config block (incl. `ssh` section), **subscription** text (all
+  links) and its base64.
 
 Which resolver should you use? The one that works from the client's network.
 8.8.8.8/1.1.1.1 are defaults; some networks only allow their own resolver —
@@ -206,14 +244,18 @@ dnspanel init [--domain example.com] [--ip 203.0.113.7] [--password …]
 dnspanel serve                     # foreground (systemd runs this)
 dnspanel install | uninstall [--purge]
 dnspanel start|stop|restart        # whole systemd service
-dnspanel start|stop|restart dnstt|slipstream|demux|socks
+dnspanel start|stop|restart dnstt|slipstream|demux|socks|ssh
 dnspanel status [--json]
 dnspanel output [--format …]
 dnspanel dns-records
 dnspanel test [--public] [--json]  # alias: doctor
-dnspanel logs [dnstt|slipstream|demux|socks|panel] [-n 100]
+dnspanel logs [dnstt|slipstream|demux|socks|ssh|panel] [-n 100]
 dnspanel passwd [--password …]
 dnspanel config show|path|set <key> <value>
+dnspanel ssh list|add-simple [user]|add-advanced [user]|remove <user>
+             enable|disable <user>|regen <user>|output|hostkey
+dnspanel update [--check] [--force]   # self-update from GitHub Releases
+dnspanel ports                        # public ports for your firewall
 dnspanel version
 ```
 
@@ -222,6 +264,120 @@ keys/certs `/var/lib/dnspanel/`, logs `/var/log/dnspanel/`. The service runs
 as the unprivileged `dnspanel` user with only `CAP_NET_BIND_SERVICE` (for
 UDP/53). Common flags `--config/--data-dir/--bin-dir/--log-dir` allow a
 manual layout, e.g. `./dnspanel init && ./dnspanel serve` in a folder.
+
+
+## SSH tunnels (simple + advanced)
+
+dnspanel includes its own **forwarding-only SSH server**. It does not touch
+system sshd, `/etc/ssh` or system users, and it gives **no shell** — only
+`direct-tcpip` forwarding (what `ssh -D`, Bitvise dynamic forwarding and
+Nekoray's SSH profile use). Shell/exec/pty/agent/X11/subsystem requests are
+rejected. **TCP only** (SSH cannot carry UDP). Default listen `0.0.0.0:2222`
+(auto-picked free if taken; presets in Setup: 2222, 443 if free, 22 only if
+free, or custom).
+
+Two account kinds are generated on first install/upgrade:
+
+- **Simple** — username + strong generated password. Easiest: paste the
+  Nekoray `ssh://` link, or `ssh -D 1080 -N -p 2222 user@YOUR_IP` and use
+  SOCKS5 `127.0.0.1:1080`. Bitvise/PuTTY settings are in the SSH page.
+- **Advanced** — ed25519 keypair generated by the panel, password auth
+  disabled for this account. Nekoray link with embedded key, key-file
+  download (`.pem`), advanced `~/.ssh/config` with keepalive
+  (`ServerAliveInterval 30`), `ExitOnForwardFailure`, multiplexing
+  (`ControlMaster`, Linux/macOS), local-forward examples, Bitvise/PuTTY
+  key-auth settings.
+
+Manage accounts in the panel **SSH** page or `dnspanel ssh …`: multiple
+accounts, enable/disable, optional expiry date, per-account max sessions,
+regenerate password/key. Host key is ed25519, generated and persisted; its
+SHA256 fingerprint and exact `known_hosts` line are in every output group —
+links pin it (`hostKey=SHA256:…&insecure=0`). Regenerating the host key
+(Setup) invalidates old pins.
+
+Protections: per-account + global session limits, per-connection channel
+limit, 30-minute idle timeout, keepalive answers, auth rate-limit with
+temporary per-IP ban after repeated failures, connection logging (user,
+source IP, target; never passwords/keys). Remote forwarding (`-R`) is off
+by default; the advanced toggle enables it bound to loopback only.
+
+Advanced modifications (SSH page / `dnspanel ssh output`):
+
+- **SSH inside DNS tunnel**: Setup → Tunnel backend = `ssh` makes
+  DNSTT/Slipstream forward to the SSH server instead of SOCKS, so the
+  DNS-tunnel client's local port speaks SSH; then SSH through it (plain
+  `ssh -p 7000 user@127.0.0.1`, ProxyCommand, or a Nekoray chain with the
+  SSH profile after the DNSTT/Slipstream profile).
+- **Port 443**: if TCP 443 is free (no v2ray/nginx on it), set SSH listen
+  to `0.0.0.0:443` — SSH then passes port-based filters that allow HTTPS.
+  If 443 is taken, dnspanel auto-picks another port instead of fighting.
+- **Keepalive/anti-idle**: settings above are baked into the generated
+  configs.
+
+## Coexistence (v2ray panel / 3x-ui / anything else)
+
+Yes — dnspanel is designed to run on the same VPS as a v2ray panel and
+other services. It **never kills, stops or reconfigures other programs**:
+no xray/3x-ui/nginx/sshd config edits, no iptables/nft changes, no
+systemd-resolved edits, ufw rules are additive-only and only if ufw is
+already active. Its own unit/user/dirs are unique, and the systemd unit
+has resource limits (`MemoryMax=512M`, `CPUQuota=200%`, `TasksMax=1024`,
+`Nice=5`) so it cannot starve your panel.
+
+Ports it uses (defaults; `dnspanel ports` prints your actual public ones):
+
+| Port | Proto | What | If taken |
+|---|---|---|---|
+| 53 | UDP | DNS demux (public IP) | **Cannot move** — delegation points here. Bind a different public IP or move the other DNS service yourself; doctor names the occupant |
+| 18443 | TCP | WebUI panel (HTTPS) | Auto-picks a free port, persists + prints it |
+| 2222 | TCP | SSH tunnel server | Auto-picks a free port, persists + prints it |
+| 18080 | TCP | SOCKS5 backend, **127.0.0.1 only** | Auto-picks free loopback port |
+| 5301 / 5302 | UDP | DNSTT / Slipstream backends, **127.0.0.1 only** | Auto-picks free loopback ports |
+
+How conflicts are avoided:
+
+- The demux binds your **public IP specifically** (`<publicIP>:53`) when
+  known, not wildcard — so it coexists with the systemd-resolved stub on
+  `127.0.0.53`, loopback/private DNS, and xray DNS inbounds on other
+  addresses. Only another service on the *same* IP:53/UDP truly conflicts.
+- Panel/SSH/SOCKS/backend ports are checked at install/init/start; if
+  taken (e.g. by a 3x-ui panel or xray inbound), dnspanel moves **itself**
+  to a free port and tells you. The other program is untouched.
+- The doctor (`dnspanel test`) prints a coexistence report: every dnspanel
+  port + occupant if any, and common v2ray-panel ports in use
+  (informational only).
+- Typical 3x-ui ports (panel, subscription, 80/443/2053/8443/2096
+  inbounds) don't collide with dnspanel defaults at all. The one real
+  clash to check: an xray inbound or DNS service already on UDP/53 of the
+  same public IP.
+
+## Updating (self-update from GitHub)
+
+- **Panel**: when a new release exists, the Dashboard shows a banner
+  (current → new version, release-notes link). Click **Update now**,
+  confirm, and watch progress; the panel restarts and the page reconnects
+  and shows the result.
+- **CLI**: `sudo dnspanel update` (or `dnspanel update --check` to only
+  check). Non-root CLI goes through the same helper as the panel.
+- **Settings** (Setup): auto-check on/off (default on, every 6h, ETag
+  cached, rate-limit friendly), auto-install on/off (**default off** —
+  notify + one-click), channel stable/prerelease.
+- **Safety**: downloads the correct amd64/arm64 bundle from the GitHub
+  Release, verifies SHA-256 against the release `SHA256SUMS.txt` before
+  installing (mismatch = abort, current version untouched), backs up the
+  current binary + cores (last 2 kept), swaps atomically, restarts,
+  health-checks, and **rolls back automatically** if the health check
+  fails. Config, keys, certs and SSH accounts live outside the program
+  dir and are always preserved. Downgrades are refused unless `--force`.
+  Concurrent updates are locked out.
+- **Trust model**: the panel runs unprivileged and can only write a tiny
+  `{"action":"update"}` request file. A root-owned systemd oneshot
+  (`dnspanel-update.service` + `.path`, installed by `install.sh`) derives
+  the version and URLs itself from the GitHub API and verifies checksums —
+  no URL or command ever comes from the panel, so a compromised panel
+  cannot turn this into arbitrary root code execution beyond "install the
+  latest verified dnspanel release". 1.0.0 installs get this mechanism by
+  re-running the 1.1.0 installer once; from 1.1.0 onward it's one-click.
 
 ## Troubleshooting
 
@@ -235,12 +391,17 @@ manual layout, e.g. `./dnspanel init && ./dnspanel serve` in a folder.
 | Very slow / stalls | Normal for DNS tunnels to a degree. Try Slipstream (usually faster), bbr vs dcubic, a closer/less-loaded resolver, lower MTU if responses get truncated (Setup, default 1232). |
 | Panel unreachable | `systemctl status dnspanel`, `dnspanel logs panel`, check TCP 18443 in firewall/security group. |
 | Browser cert warning | Expected (self-signed). Verify fingerprint vs installer/`dnspanel status`, then proceed. |
+| SSH login rejected | Check account enabled/not expired in SSH page, correct port (may have auto-picked — see Dashboard/`dnspanel ssh list`), host-key pin matches (`dnspanel ssh hostkey`). Repeated failures ban your IP for 10 minutes. |
+| Panel/SSH port changed after install | It was taken by another program; dnspanel auto-picked a free one and printed it. `dnspanel ports` / Dashboard show actual ports. |
+| Update banner never appears | Auto-check off, offline, or GitHub rate limit. `dnspanel update --check` shows the exact state. |
 | Forgot panel password | SSH in: `sudo dnspanel passwd`, then `sudo dnspanel restart`. |
 
 ### Port 53 conflict (systemd-resolved)
 
-If logs show the demux cannot bind UDP 53 because systemd-resolved's stub
-listener holds it, disable the stub (the VPS keeps resolving via the real
+First choice: dnspanel already binds your public IP specifically, which
+coexists with the stub. Only if the demux still cannot bind UDP 53 (e.g.
+wildcard bind with no public IP set, or another DNS service on the same
+IP), and logs/doctor name systemd-resolved, disable the stub (the VPS keeps resolving via the real
 upstream servers):
 
 ```bash
@@ -260,6 +421,12 @@ Verify the VPS still resolves: `getent hosts example.com`.
 - Keep SOCKS auth on. The SOCKS port itself only listens on 127.0.0.1.
 - Regenerate keys/credentials in Setup if a link leaks; old links die.
 - The panel is an admin surface: strong password, firewall 18443 if you can.
+- SSH simple-account passwords and advanced private keys are stored in the
+  0600 config (like SOCKS credentials) so the panel can render copy-paste
+  configs; treat config backups and SSH links like passwords. Prefer the
+  advanced key account for daily use; disable/delete accounts you don't use.
+- Self-update trust model: see "Updating" — root helper only ever installs
+  the latest checksum-verified GitHub release.
 - Bundled core provenance/hashes/licenses: `PROVENANCE.md`. Research and
   sources: `RESEARCH.md`.
 
@@ -278,8 +445,9 @@ network, arm64 hardware. The Test page checks exactly those on your server.
 
 ## Releases (GitHub Actions)
 
-Pushing a version tag builds the linux amd64 + arm64 bundles and publishes
-them as a GitHub Release with `SHA256SUMS.txt`:
+Pushing a version tag — or a commit to `main` that changes `version.txt` —
+builds the linux amd64 + arm64 bundles and publishes them as a GitHub
+Release with `SHA256SUMS.txt`:
 
 ```bash
 git tag v1.0.1

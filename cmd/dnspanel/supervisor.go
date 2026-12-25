@@ -87,13 +87,14 @@ type Supervisor struct {
 	logs     map[string]*logRing
 	demux    *Demux
 	socks    *SocksServer
+	ssh      *sshServer
 	panel    *Panel
 	started  time.Time
 }
 
 func newSupervisor(cfg *Config, p Paths) *Supervisor {
 	s := &Supervisor{cfg: cfg, paths: p, services: map[string]*Service{}, logs: map[string]*logRing{}, started: time.Now()}
-	for _, n := range []string{"dnstt", "slipstream", "demux", "socks", "panel"} {
+	for _, n := range []string{"dnstt", "slipstream", "demux", "socks", "ssh", "panel"} {
 		s.services[n] = &Service{Name: n}
 		s.logs[n] = newLogRing(p.Log, n)
 	}
@@ -106,18 +107,27 @@ func (s *Supervisor) logf(name string) func(string, ...any) {
 	}
 }
 
+// tunnelTarget is what DNSTT/Slipstream forward to: the SOCKS5 server
+// (default) or the built-in SSH server (SSH-inside-DNS-tunnel chain).
+func (s *Supervisor) tunnelTarget() string {
+	if s.cfg.TunnelBackend == "ssh" {
+		return dialAddrFor(s.cfg.SSHListen)
+	}
+	return s.cfg.SocksListen
+}
+
 func (s *Supervisor) childArgs(name string) (string, []string) {
 	c := s.cfg
 	switch name {
 	case "dnstt":
 		return s.paths.bin("dnstt-server"), []string{
 			"-udp", c.DnsttBackend, "-privkey-file", s.paths.dnsttPriv(),
-			"-mtu", fmt.Sprint(c.MTU), c.DnsttDomain, c.SocksListen}
+			"-mtu", fmt.Sprint(c.MTU), c.DnsttDomain, s.tunnelTarget()}
 	case "slipstream":
 		host, port, _ := splitHostPort(c.SlipBackend)
 		return s.paths.bin("slipstream-server"), []string{
 			"--dns-listen-host", host, "--dns-listen-port", port,
-			"--target-address", c.SocksListen, "--domain", c.SlipDomain,
+			"--target-address", s.tunnelTarget(), "--domain", c.SlipDomain,
 			"--cert", s.paths.slipCert(), "--key", s.paths.slipKey(),
 			"--reset-seed", s.paths.slipSeed()}
 	}
@@ -135,6 +145,9 @@ func splitHostPort(a string) (string, string, error) {
 // startAll starts demux+socks+panel always; cores only when configured+enabled.
 func (s *Supervisor) startAll() {
 	s.startService("socks")
+	if s.cfg.SSHEnabled {
+		s.startService("ssh")
+	}
 	s.startService("demux")
 	if s.cfg.configured() {
 		if s.cfg.EnableDnstt {
@@ -184,6 +197,25 @@ func (s *Supervisor) startService(name string) error {
 		svc.Running, svc.Started, svc.LastErr = true, time.Now(), ""
 		s.mu.Unlock()
 		s.logf(name)("listening on %s auth=%v", s.cfg.SocksListen, s.cfg.SocksAuth)
+	case "ssh":
+		if !s.cfg.SSHEnabled {
+			err := fmt.Errorf("SSH is disabled in Setup")
+			s.setErr(name, err)
+			return err
+		}
+		if _, err := ensureSSHAccounts(s.cfg); err == nil {
+			saveConfig(s.paths.Config, s.cfg)
+		}
+		srv := newSSHServer(s.cfg, s.paths, s.logf("ssh"))
+		if err := srv.start(); err != nil {
+			s.setErr(name, err)
+			return err
+		}
+		s.mu.Lock()
+		s.ssh = srv
+		svc.Running, svc.Started, svc.LastErr = true, time.Now(), ""
+		s.mu.Unlock()
+		s.logf(name)("listening on %s accounts=%d remoteForward=%v hostKey=%s", s.cfg.SSHListen, len(s.cfg.SSHAccounts), s.cfg.SSHAllowRemoteForward, sshHostFingerprint(s.paths))
 	case "dnstt", "slipstream":
 		if !s.cfg.configured() {
 			err := fmt.Errorf("domains not configured yet (Setup page)")
@@ -296,6 +328,14 @@ func (s *Supervisor) stopService(name string) error {
 		if sk != nil {
 			sk.stop()
 		}
+	case "ssh":
+		s.mu.Lock()
+		srv := s.ssh
+		s.ssh = nil
+		s.mu.Unlock()
+		if srv != nil {
+			srv.stop()
+		}
 	case "dnstt", "slipstream":
 		if cmd != nil && cmd.Process != nil {
 			cmd.Process.Signal(os.Interrupt)
@@ -336,7 +376,7 @@ func (s *Supervisor) restartService(name string) error {
 
 // applyConfig restarts tunnel services after a settings change.
 func (s *Supervisor) applyConfig() {
-	for _, n := range []string{"dnstt", "slipstream", "demux", "socks"} {
+	for _, n := range []string{"dnstt", "slipstream", "demux", "socks", "ssh"} {
 		s.stopService(n)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -344,7 +384,7 @@ func (s *Supervisor) applyConfig() {
 }
 
 func (s *Supervisor) shutdown() {
-	for _, n := range []string{"dnstt", "slipstream", "demux", "socks"} {
+	for _, n := range []string{"dnstt", "slipstream", "demux", "socks", "ssh"} {
 		s.stopService(n)
 	}
 }
@@ -363,7 +403,7 @@ func (s *Supervisor) status() map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var svcs []ServiceStatus
-	for _, n := range []string{"dnstt", "slipstream", "demux", "socks", "panel"} {
+	for _, n := range []string{"dnstt", "slipstream", "demux", "socks", "ssh", "panel"} {
 		svc := s.services[n]
 		st := ServiceStatus{Name: n, Desired: svc.Desired, Running: svc.Running, PID: svc.PID, Restarts: svc.Restarts, LastErr: svc.LastErr}
 		if svc.Running && !svc.Started.IsZero() {
@@ -380,6 +420,14 @@ func (s *Supervisor) status() map[string]any {
 			"dnsttQueries": s.demux.stats["dnstt"].queries.Load(), "dnsttResponses": s.demux.stats["dnstt"].responses.Load(),
 			"slipQueries": s.demux.stats["slipstream"].queries.Load(), "slipResponses": s.demux.stats["slipstream"].responses.Load(),
 			"unknown": s.demux.unknown.Load(),
+		}
+	}
+	if s.ssh != nil {
+		out["ssh"] = map[string]any{
+			"connections": s.ssh.stats.conns.Load(), "active": s.ssh.stats.active.Load(),
+			"authOk": s.ssh.stats.authOK.Load(), "authFailures": s.ssh.stats.authFail.Load(),
+			"channels": s.ssh.stats.channels.Load(), "bytes": s.ssh.stats.bytes.Load(),
+			"listen": s.cfg.SSHListen, "hostKeyFingerprint": sshHostFingerprint(s.paths),
 		}
 	}
 	if s.socks != nil {

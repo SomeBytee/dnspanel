@@ -1,7 +1,13 @@
 # Bundled cores — provenance, hashes, licenses
 
-dnspanel itself is original Go code (standard library only), written for this
-project. It supervises these upstream tunnel cores, bundled unmodified:
+dnspanel itself is original Go code written for this project. Since 1.1.0
+it has one Go dependency, vendored in `vendor/` for reproducible CI builds:
+
+| Dependency | Version | License | Used for |
+|---|---|---|---|
+| golang.org/x/crypto (+ x/sys indirect) | v0.41.0 (newest release supporting Go 1.23) | BSD-3-Clause | built-in SSH server (`x/crypto/ssh`) |
+
+It supervises these upstream tunnel cores, bundled unmodified:
 
 | Binary (in bundle `bin/`) | Upstream | Version / source | License |
 |---|---|---|---|

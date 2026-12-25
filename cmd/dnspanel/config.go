@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-const version = "1.0.0"
+const version = "1.1.0"
 
 type Config struct {
 	BaseDomain            string   `json:"baseDomain"`
@@ -52,6 +52,37 @@ type Config struct {
 	Remark                string   `json:"remark"`
 	EnableDnstt           bool     `json:"enableDnstt"`
 	EnableSlip            bool     `json:"enableSlip"`
+	// --- SSH tunnel server (v1.1.0) ---
+	SSHEnabled            bool         `json:"sshEnabled"`
+	SSHListen             string       `json:"sshListen"`
+	SSHAllowRemoteForward bool         `json:"sshAllowRemoteForward"`
+	SSHAccounts           []SSHAccount `json:"sshAccounts"`
+	// TunnelBackend: what DNSTT/Slipstream forward to: "socks" (default)
+	// or "ssh" (the built-in SSH server; client then speaks SSH through
+	// the DNS tunnel — see README "SSH inside DNS tunnel").
+	TunnelBackend string `json:"tunnelBackend"`
+	// --- Self-update (v1.1.0) ---
+	UpdateAutoCheck   bool   `json:"updateAutoCheck"`
+	UpdateAutoInstall bool   `json:"updateAutoInstall"`
+	UpdateChannel     string `json:"updateChannel"` // stable|prerelease
+}
+
+// SSHAccount is one forwarding-only SSH login. Password (simple accounts)
+// and PrivateKeyPEM (advanced accounts) are stored in the 0600 config file,
+// exactly like the SOCKS credentials already were, because the panel must
+// be able to render copy-paste client configs (Nekoray links etc.) at any
+// time. They are never returned by the generic /api/config endpoint.
+type SSHAccount struct {
+	Name          string `json:"name"` // label, e.g. "simple" / "advanced"
+	Kind          string `json:"kind"` // simple|advanced
+	Username      string `json:"username"`
+	Password      string `json:"password,omitempty"`      // simple only
+	PublicKey     string `json:"publicKey,omitempty"`     // advanced: authorized_keys line
+	PrivateKeyPEM string `json:"privateKeyPem,omitempty"` // advanced: for output/download
+	Enabled       bool   `json:"enabled"`
+	Expires       string `json:"expires,omitempty"` // YYYY-MM-DD, empty = never
+	MaxSessions   int    `json:"maxSessions"`       // 0 = default
+	Created       string `json:"created,omitempty"`
 }
 
 func defaultConfig() *Config {
@@ -64,6 +95,8 @@ func defaultConfig() *Config {
 		MTU:          1232, Congestion: "bbr", KeepAliveMs: 400, UnknownSuffix: "refused",
 		PanelListen: "0.0.0.0:18443", PanelTLS: true, Remark: "My DNS Tunnel",
 		EnableDnstt: true, EnableSlip: true,
+		SSHEnabled: true, SSHListen: "0.0.0.0:2222", TunnelBackend: "socks",
+		UpdateAutoCheck: true, UpdateAutoInstall: false, UpdateChannel: "stable",
 	}
 }
 
@@ -147,6 +180,24 @@ func (c *Config) validate() error {
 			return fmt.Errorf("panelTls off on a public bind requires allowInsecurePanel=true (password would travel in plain HTTP)")
 		}
 	}
+	if c.TunnelBackend == "" {
+		c.TunnelBackend = "socks"
+	}
+	if c.TunnelBackend != "socks" && c.TunnelBackend != "ssh" {
+		return fmt.Errorf("tunnelBackend must be socks or ssh")
+	}
+	if c.UpdateChannel == "" {
+		c.UpdateChannel = "stable"
+	}
+	if c.UpdateChannel != "stable" && c.UpdateChannel != "prerelease" {
+		return fmt.Errorf("updateChannel must be stable or prerelease")
+	}
+	if err := c.validateBinds(); err != nil {
+		return err
+	}
+	if err := c.validateSSHAccounts(); err != nil {
+		return err
+	}
 	for _, r := range c.Resolvers {
 		if _, _, err := net.SplitHostPort(r); err != nil {
 			return fmt.Errorf("resolver %q must be host:port", r)
@@ -162,14 +213,18 @@ type Paths struct {
 	Log    string
 }
 
-func (p Paths) dnsttPriv() string { return filepath.Join(p.Data, "dnstt.key") }
-func (p Paths) dnsttPub() string  { return filepath.Join(p.Data, "dnstt.pub") }
-func (p Paths) slipCert() string  { return filepath.Join(p.Data, "slipstream-cert.pem") }
-func (p Paths) slipKey() string   { return filepath.Join(p.Data, "slipstream-key.pem") }
-func (p Paths) slipSeed() string  { return filepath.Join(p.Data, "slipstream-reset-seed") }
-func (p Paths) panelCert() string { return filepath.Join(p.Data, "panel-cert.pem") }
-func (p Paths) panelKey() string  { return filepath.Join(p.Data, "panel-key.pem") }
-func (p Paths) tokenFile() string { return filepath.Join(p.Data, "internal-token") }
+func (p Paths) dnsttPriv() string        { return filepath.Join(p.Data, "dnstt.key") }
+func (p Paths) dnsttPub() string         { return filepath.Join(p.Data, "dnstt.pub") }
+func (p Paths) slipCert() string         { return filepath.Join(p.Data, "slipstream-cert.pem") }
+func (p Paths) slipKey() string          { return filepath.Join(p.Data, "slipstream-key.pem") }
+func (p Paths) slipSeed() string         { return filepath.Join(p.Data, "slipstream-reset-seed") }
+func (p Paths) panelCert() string        { return filepath.Join(p.Data, "panel-cert.pem") }
+func (p Paths) panelKey() string         { return filepath.Join(p.Data, "panel-key.pem") }
+func (p Paths) tokenFile() string        { return filepath.Join(p.Data, "internal-token") }
+func (p Paths) sshHostKey() string       { return filepath.Join(p.Data, "ssh-host-key.pem") }
+func (p Paths) updateStatus() string     { return filepath.Join(p.Data, "update-status.json") }
+func (p Paths) updateRequest() string    { return filepath.Join(p.Data, "update-request.json") }
+func (p Paths) updateCheckCache() string { return filepath.Join(p.Data, "update-check.json") }
 func (p Paths) bin(name string) string {
 	return filepath.Join(p.Bin, name)
 }
