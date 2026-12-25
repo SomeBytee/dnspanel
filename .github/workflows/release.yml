@@ -1,9 +1,10 @@
 name: Release
 
-# Build the dnspanel release bundles (linux amd64 + arm64) and, on a
-# version tag, publish them as a GitHub Release.
-#
-#   git tag v1.0.1 && git push origin v1.0.1
+# Build the dnspanel release bundles (linux amd64 + arm64) and publish
+# them as a GitHub Release when:
+#   - a version tag is pushed:  git tag v1.0.1 && git push origin v1.0.1
+#   - OR version.txt changes on main (version read from version.txt,
+#     release v<version> created/updated automatically)
 #
 # A manual run (Actions tab -> Release -> Run workflow) builds the same
 # bundles and uploads them as workflow artifacts without creating a release.
@@ -17,12 +18,16 @@ name: Release
   push:
     tags:
       - "v*"
+    branches:
+      - main
+    paths:
+      - "version.txt"
   workflow_dispatch:
     inputs:
       version:
         description: "Bundle version (e.g. 1.0.1)"
         required: true
-        default: "1.0.0"
+        default: "1.1.0"
 
 permissions:
   contents: write
@@ -74,9 +79,12 @@ jobs:
         run: |
           if [ "${{ github.ref_type }}" = "tag" ]; then
             VERSION="${{ github.ref_name }}"
+          elif [ "${{ github.event_name }}" = "push" ]; then
+            VERSION="$(cat version.txt)"
           else
             VERSION="${{ inputs.version }}"
           fi
+          echo "VERSION=${VERSION#v}" >> "$GITHUB_ENV"
           VERSION="$VERSION" GO=go bash package.sh
           ls -lh dist/
 
@@ -88,15 +96,16 @@ jobs:
             dist/dnspanel-*-linux-*.tar.gz
             dist/dnspanel-*-source.zip
             dist/SHA256SUMS.txt
+            get.sh
           if-no-files-found: error
 
-      - name: Publish GitHub Release (tags only)
-        if: github.ref_type == 'tag'
+      - name: Publish GitHub Release (tag or version.txt push)
+        if: github.ref_type == 'tag' || github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${{ github.ref_name }}"
-          assets=(dist/dnspanel-*-linux-*.tar.gz dist/dnspanel-*-source.zip dist/SHA256SUMS.txt)
+          tag="v$VERSION"
+          assets=(dist/dnspanel-*-linux-*.tar.gz dist/dnspanel-*-source.zip dist/SHA256SUMS.txt get.sh)
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${assets[@]}" --clobber
           else
