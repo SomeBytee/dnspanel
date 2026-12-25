@@ -334,7 +334,7 @@ func (s *sshServer) start() error {
 	s.mu.Lock()
 	s.ln = ln
 	s.mu.Unlock()
-	go s.acceptLoop(sc)
+	go s.acceptLoop(ln, sc)
 	return nil
 }
 
@@ -348,9 +348,9 @@ func (s *sshServer) stop() {
 	}
 }
 
-func (s *sshServer) acceptLoop(sc *ssh.ServerConfig) {
+func (s *sshServer) acceptLoop(ln net.Listener, sc *ssh.ServerConfig) {
 	for {
-		conn, err := s.ln.Accept()
+		conn, err := ln.Accept()
 		if err != nil {
 			return
 		}
