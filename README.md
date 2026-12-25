@@ -13,18 +13,22 @@ WireGuard — use those when they work, keep this for when they don't.
 ## Download
 
 Ready-to-install bundles (panel + both tunnel cores + installer) are on the
-[Releases page](https://github.com/SomeBytee/dnspanel/releases):
-`dnspanel-<version>-linux-amd64.tar.gz` and
-`dnspanel-<version>-linux-arm64.tar.gz`, plus a source zip and
-`SHA256SUMS.txt`. Verify the SHA-256 after downloading, then see
-"Install (copy-paste)" below.
+[Releases page](https://github.com/SomeBytee/dnspanel/releases). Current
+release **1.0.0**, direct downloads:
+
+- [dnspanel-1.0.0-linux-amd64.tar.gz](https://github.com/SomeBytee/dnspanel/releases/download/v1.0.0/dnspanel-1.0.0-linux-amd64.tar.gz)
+- [dnspanel-1.0.0-linux-arm64.tar.gz](https://github.com/SomeBytee/dnspanel/releases/download/v1.0.0/dnspanel-1.0.0-linux-arm64.tar.gz)
+- [dnspanel-1.0.0-source.zip](https://github.com/SomeBytee/dnspanel/releases/download/v1.0.0/dnspanel-1.0.0-source.zip)
+- [SHA256SUMS.txt](https://github.com/SomeBytee/dnspanel/releases/download/v1.0.0/SHA256SUMS.txt)
+
+Verify the SHA-256 after downloading, then see "Install (copy-paste)" below.
 
 Release 1.0.0 checksums:
 
 ```
-85e5dbbd041487ee0fa83a2814fb766dac19cb7119e224694c78ff07174b7234  dnspanel-1.0.0-linux-amd64.tar.gz
-a7ef877cbf164a70cc62574d614dad17d905b65b8578808f6df8d4b7e70d3f6f  dnspanel-1.0.0-linux-arm64.tar.gz
-125497602c33844d0a268fa00298845033753576483e1c52ad15eb472896e987  dnspanel-1.0.0-source.zip
+dfb1b27fe539d400585bc64ac57a504dcb20a70f14467b40e2d46b7ef7b6a6da  dnspanel-1.0.0-linux-amd64.tar.gz
+128dc517db94dacef4b0318f185cb1667b06434fdebc28c29a9451e65e768071  dnspanel-1.0.0-linux-arm64.tar.gz
+78f320c4d333486b14ce2a6c581fc2dc7307dedfcf74674d408abc6ec206ed78  dnspanel-1.0.0-source.zip
 ```
 
 ## How it works
