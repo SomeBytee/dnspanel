@@ -18,21 +18,21 @@ WireGuard — use those when they work, keep this for when they don't.
 
 Ready-to-install bundles (panel + both tunnel cores + installer) are on the
 [Releases page](https://github.com/SomeBytee/dnspanel/releases). Current
-release **1.0.0**, direct downloads:
+release **1.1.0**, direct downloads:
 
-- [dnspanel-1.0.0-linux-amd64.tar.gz](https://github.com/SomeBytee/dnspanel/releases/download/v1.0.0/dnspanel-1.0.0-linux-amd64.tar.gz)
-- [dnspanel-1.0.0-linux-arm64.tar.gz](https://github.com/SomeBytee/dnspanel/releases/download/v1.0.0/dnspanel-1.0.0-linux-arm64.tar.gz)
-- [dnspanel-1.0.0-source.zip](https://github.com/SomeBytee/dnspanel/releases/download/v1.0.0/dnspanel-1.0.0-source.zip)
-- [SHA256SUMS.txt](https://github.com/SomeBytee/dnspanel/releases/download/v1.0.0/SHA256SUMS.txt)
+- [dnspanel-1.1.0-linux-amd64.tar.gz](https://github.com/SomeBytee/dnspanel/releases/download/v1.1.0/dnspanel-1.1.0-linux-amd64.tar.gz)
+- [dnspanel-1.1.0-linux-arm64.tar.gz](https://github.com/SomeBytee/dnspanel/releases/download/v1.1.0/dnspanel-1.1.0-linux-arm64.tar.gz)
+- [dnspanel-1.1.0-source.zip](https://github.com/SomeBytee/dnspanel/releases/download/v1.1.0/dnspanel-1.1.0-source.zip)
+- [SHA256SUMS.txt](https://github.com/SomeBytee/dnspanel/releases/download/v1.1.0/SHA256SUMS.txt)
 
 Verify the SHA-256 after downloading, then see "Install (copy-paste)" below.
 
-Release 1.0.0 checksums:
+Release 1.1.0 checksums:
 
 ```
-dfb1b27fe539d400585bc64ac57a504dcb20a70f14467b40e2d46b7ef7b6a6da  dnspanel-1.0.0-linux-amd64.tar.gz
-128dc517db94dacef4b0318f185cb1667b06434fdebc28c29a9451e65e768071  dnspanel-1.0.0-linux-arm64.tar.gz
-78f320c4d333486b14ce2a6c581fc2dc7307dedfcf74674d408abc6ec206ed78  dnspanel-1.0.0-source.zip
+87064c3f13cc23d40ee5dcdc265ee637eb31a646b49521011b1a207c4bb9b2fe  dnspanel-1.1.0-linux-amd64.tar.gz
+329793659334d8c31373ed5269525dbd38caf3f9d2998fc30831110ebda76d46  dnspanel-1.1.0-linux-arm64.tar.gz
+9ed7c10e926d47aa9a3e90a11d85f786eb71ff46b1952bcd36e1b071116af1d0  dnspanel-1.1.0-source.zip
 ```
 
 ## How it works
