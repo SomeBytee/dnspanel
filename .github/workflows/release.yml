@@ -1,0 +1,106 @@
+name: Release
+
+# Build the dnspanel release bundles (linux amd64 + arm64) and, on a
+# version tag, publish them as a GitHub Release.
+#
+#   git tag v1.0.1 && git push origin v1.0.1
+#
+# A manual run (Actions tab -> Release -> Run workflow) builds the same
+# bundles and uploads them as workflow artifacts without creating a release.
+#
+# Bundled cores (see PROVENANCE.md):
+#   - DNSTT v1.20260501.0, built here from the official source (CC0)
+#   - Slipstream prebuilt binaries from AliRezaBeigy/slipstream-rust-deploy
+#     release 42e3e75, SHA-256 pinned below (Apache-2.0)
+
+"on":
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Bundle version (e.g. 1.0.1)"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out dnspanel
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Fetch DNSTT source (official, pinned tag)
+        run: |
+          git clone https://www.bamsoftware.com/git/dnstt.git /tmp/dnstt
+          git -C /tmp/dnstt checkout v1.20260501.0
+
+      - name: Download Slipstream cores (pinned release + hashes)
+        run: |
+          mkdir -p /tmp/slipstream
+          cd /tmp/slipstream
+          base="https://github.com/AliRezaBeigy/slipstream-rust-deploy/releases/download/42e3e75"
+          for f in slipstream-server-linux-amd64 slipstream-client-linux-amd64 \
+                   slipstream-server-linux-arm64 slipstream-client-linux-arm64; do
+            curl -fsSL -o "$f" "$base/$f"
+          done
+          sha256sum -c <<'EOF'
+          e4363c228c0b5c6ab80a75726f87e40dba55eef6d4a148a839972a9e5fc977a5  slipstream-server-linux-amd64
+          677eb993a8033f1bbec1739b36c7d233b23da98f35b00e1d9181f7c0b994e0b1  slipstream-client-linux-amd64
+          c2a4a806cc219767c1d7dd1dc7a8515482b7cc54006a2df1173693d0a2307ca9  slipstream-server-linux-arm64
+          ba8c0354d003fd61d797554c810bf6347e989b1d36fdcc4dfdaddd05a12b358a  slipstream-client-linux-arm64
+          EOF
+          chmod +x slipstream-*
+
+      - name: Build release bundles
+        env:
+          DNSTT_SRC: /tmp/dnstt
+          SLIPSTREAM_DIR: /tmp/slipstream
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            VERSION="${{ github.ref_name }}"
+          else
+            VERSION="${{ inputs.version }}"
+          fi
+          VERSION="$VERSION" GO=go bash package.sh
+          ls -lh dist/
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dnspanel-bundles
+          path: |
+            dist/dnspanel-*-linux-*.tar.gz
+            dist/dnspanel-*-source.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (tags only)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          assets=(dist/dnspanel-*-linux-*.tar.gz dist/dnspanel-*-source.zip dist/SHA256SUMS.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --title "dnspanel $tag" \
+              --generate-notes
+          fi
