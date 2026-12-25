@@ -1,0 +1,7 @@
+dist/
+*.tar.gz
+*.zip
+/dnspanel
+bin/
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*
